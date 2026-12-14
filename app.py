@@ -255,11 +255,18 @@ filtered_df = df[(df['월'] == selected_month) &
 pivot_df = filtered_df.pivot(index='일', columns='연도', values='평균기온(℃)')
 pivot_df = pivot_df.reindex(list(range(1, 32)))
  
+# 일자별 평균 (선택한 연도 범위의 같은 날짜 평균) - 평균 행을 붙이기 전에 계산
+day_avg = pivot_df.mean(axis=1)
+
+# 연도별 월평균 (맨 아래 행)
 avg_series = filtered_df.groupby('연도')['평균기온(℃)'].mean()
 pivot_df.loc['평균'] = avg_series 
  
 pivot_df.index = pivot_df.index.astype(str)
 pivot_df.columns = pivot_df.columns.astype(str)
+
+# 맨 오른쪽 '평균' 열 추가 (우측 하단 칸은 선택 범위 전체 평균)
+pivot_df['평균'] = day_avg.tolist() + [filtered_df['평균기온(℃)'].mean()]
  
 fig_heatmap = px.imshow(
     pivot_df,
@@ -288,6 +295,9 @@ fig_heatmap.update_layout(
     )
 )
 fig_heatmap.update_traces(textfont=dict(size=14))
+# 평균 행/열 구분선
+fig_heatmap.add_vline(x=len(pivot_df.columns) - 1.5, line_width=3, line_color="black")
+fig_heatmap.add_hline(y=len(pivot_df.index) - 1.5, line_width=3, line_color="black")
  
 st.plotly_chart(fig_heatmap, use_container_width=True)
  
@@ -456,13 +466,64 @@ if st.toggle("📈 평균기온 10년 분석 및 미실적 월 예측 활성화"
         styled_pivot, 
         use_container_width=True, 
         hide_index=True, 
-        height=600,
+        height=(len(combined_df) + 1) * 35 + 3,
         column_config={
             "구분": st.column_config.Column(width=220)
         }
     )
  
     st.write("") 
+
+    # 표 바로 아래: 월별 평균기온 그래프 (x축 1~12월, y축 기온)
+    st.subheader("📉 월별 평균기온 그래프")
+    st.caption("범례를 클릭하면 해당 선을 켜고 끌 수 있고, 더블클릭하면 그 선만 볼 수 있습니다.")
+
+    month_labels = [f"{m}월" for m in range(1, 13)]
+    year_colors = ['#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
+                   '#1f77b4', '#2ca02c', '#9467bd', '#d62728']
+    fig_month = go.Figure()
+
+    # 연도별 실적 (기준 연도는 굵은 주황색)
+    for i, yr in enumerate(pivot_10yr.index):
+        is_target = yr == target_year
+        color = '#FF8C00' if is_target else year_colors[i % len(year_colors)]
+        fig_month.add_trace(go.Scatter(
+            x=month_labels,
+            y=pivot_10yr.loc[yr].astype(float),
+            mode="lines+markers+text" if is_target else "lines+markers",
+            name=f"{yr}년",
+            line=dict(color=color, width=4 if is_target else 1.5),
+            marker=dict(size=9 if is_target else 5),
+            opacity=1.0 if is_target else 0.7,
+            text=[f"{v:.1f}" if pd.notna(v) else "" for v in pivot_10yr.loc[yr]] if is_target else None,
+            textposition="top center",
+            hovertemplate="%{y:.1f}℃"
+        ))
+
+    # 예측 시나리오 (점선, 처음에는 ③만 표시)
+    dash_styles = ['dash', 'dot', 'dashdot', 'longdash']
+    pred_colors = ['#0000CD', '#008080', '#000000', '#8B0000']
+    for i, name in enumerate(pred_df.index):
+        fig_month.add_trace(go.Scatter(
+            x=month_labels,
+            y=pd.to_numeric(pred_df.loc[name], errors='coerce'),
+            mode="lines",
+            name=name,
+            line=dict(color=pred_colors[i], width=2.5, dash=dash_styles[i]),
+            visible=True if '③' in name else 'legendonly',
+            hovertemplate="%{y:.1f}℃"
+        ))
+
+    fig_month.update_layout(
+        height=600,
+        hovermode="x unified",
+        xaxis=dict(title="월", type="category"),
+        yaxis=dict(title="평균기온(℃)", gridcolor="#f0f0f0"),
+        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
+        margin=dict(l=40, r=40, t=20, b=40),
+        plot_bgcolor="white"
+    )
+    st.plotly_chart(fig_month, use_container_width=True)
     
     # 엑셀 파일 다운로드
     try:
