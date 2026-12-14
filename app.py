@@ -474,6 +474,15 @@ if st.toggle("📈 평균기온 10년 분석 및 미실적 월 예측 활성화"
  
     st.write("") 
 
+    # 그래프용 실적: 말일까지 기온 데이터가 있는 월만 사용 (진행 중인 월은 제외)
+    last_valid_date = _valid_dates.max().normalize()
+    actual_10yr = pivot_10yr.astype(float)
+    for yr in actual_10yr.index:
+        for m in range(1, 13):
+            month_end = pd.Timestamp(year=int(yr), month=m, day=1) + pd.offsets.MonthEnd(0)
+            if month_end > last_valid_date:
+                actual_10yr.loc[yr, m] = np.nan
+
     # 표 바로 아래: 월별 평균기온 그래프 (x축 1~12월, y축 기온)
     st.subheader("📉 월별 평균기온 그래프")
     st.caption("범례를 클릭하면 해당 선을 켜고 끌 수 있고, 더블클릭하면 그 선만 볼 수 있습니다.")
@@ -489,13 +498,13 @@ if st.toggle("📈 평균기온 10년 분석 및 미실적 월 예측 활성화"
         color = '#FF8C00' if is_target else year_colors[i % len(year_colors)]
         fig_month.add_trace(go.Scatter(
             x=month_labels,
-            y=pivot_10yr.loc[yr].astype(float),
+            y=actual_10yr.loc[yr],
             mode="lines+markers+text" if is_target else "lines+markers",
             name=f"{yr}년",
             line=dict(color=color, width=4 if is_target else 1.5),
             marker=dict(size=9 if is_target else 5),
             opacity=1.0 if is_target else 0.7,
-            text=[f"{v:.1f}" if pd.notna(v) else "" for v in pivot_10yr.loc[yr]] if is_target else None,
+            text=[f"{v:.1f}" if pd.notna(v) else "" for v in actual_10yr.loc[yr]] if is_target else None,
             textposition="top center",
             hovertemplate="%{y:.1f}℃"
         ))
@@ -575,7 +584,8 @@ if st.toggle("📈 평균기온 10년 분석 및 미실적 월 예측 활성화"
             default=["[예측] ③ Max, Min, 이상기온 제외 평균"]
         )
 
-    df_year = combined_df[combined_df['구분'].astype(str) == selected_year].drop(columns=['구분']).T
+    # 실적선은 말일까지 데이터가 있는 월까지만 표시
+    df_year = actual_10yr.loc[[int(selected_year)]].T
     df_year.columns = [selected_year]
 
     if selected_preds:
