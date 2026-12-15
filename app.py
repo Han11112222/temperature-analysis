@@ -474,62 +474,103 @@ if st.toggle("📈 평균기온 10년 분석 및 미실적 월 예측 활성화"
  
     st.write("") 
 
+    # 표 바로 아래: 월별 평균기온 그래프 (x축 1~12월, y축 기온)
+    st.subheader("📉 월별 평균기온 그래프")
+    st.caption("기본은 최근 5년입니다. 다른 연도는 아래에서 추가하고, 범례를 클릭하면 선을 켜고 끌 수 있습니다.")
+
+    year_options = sorted((int(y) for y in pivot_all.index), reverse=True)
+    graph_years = st.multiselect(
+        "그래프에 표시할 연도",
+        options=year_options,
+        default=[y for y in year_options if target_year - 4 <= y <= target_year],
+        format_func=lambda y: f"{y}년",
+        key="graph_years"
+    )
+
     # 그래프용 실적: 말일까지 기온 데이터가 있는 월만 사용 (진행 중인 월은 제외)
     last_valid_date = _valid_dates.max().normalize()
-    actual_10yr = pivot_10yr.astype(float)
-    for yr in actual_10yr.index:
+    actual_all = pivot_all.astype(float).sort_index()
+    for yr in actual_all.index:
         for m in range(1, 13):
             month_end = pd.Timestamp(year=int(yr), month=m, day=1) + pd.offsets.MonthEnd(0)
             if month_end > last_valid_date:
-                actual_10yr.loc[yr, m] = np.nan
-
-    # 표 바로 아래: 월별 평균기온 그래프 (x축 1~12월, y축 기온)
-    st.subheader("📉 월별 평균기온 그래프")
-    st.caption("범례를 클릭하면 해당 선을 켜고 끌 수 있고, 더블클릭하면 그 선만 볼 수 있습니다.")
+                actual_all.loc[yr, m] = np.nan
+    actual_10yr = actual_all.reindex(recent_10_years)
 
     month_labels = [f"{m}월" for m in range(1, 13)]
-    year_colors = ['#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf',
-                   '#1f77b4', '#2ca02c', '#9467bd', '#d62728']
+    # 색상: 기준연도=블루, 전년도=회색, 그 이전=파스텔, 대표 예측(③)=앰버 점선
+    C_MAIN, C_PREV = '#1A73E8', '#8F959C'
+    C_AXIS, C_GRID = '#80868B', 'rgba(148,163,184,0.20)'
+    pastel = ['#B7D9BE', '#EDB9C6', '#C6BEEB', '#AFC8EE', '#EBD49B', '#B5D3DE', '#D9C3B0']
+    pred_style = {'①': ('#34A853', 'dash'), '②': ('#A142F4', 'dashdot'),
+                  '③': ('#F5A800', 'dot'), '④': ('#00ACC1', 'longdash')}
     fig_month = go.Figure()
 
-    # 연도별 실적 (기준 연도는 굵은 주황색)
-    for i, yr in enumerate(pivot_10yr.index):
-        is_target = yr == target_year
-        color = '#FF8C00' if is_target else year_colors[i % len(year_colors)]
+    # 과거 연도 (오래된 연도부터 그려서 최근 연도가 위에 오도록)
+    for yr in sorted(y for y in graph_years if y != target_year):
+        is_prev = yr == target_year - 1
         fig_month.add_trace(go.Scatter(
             x=month_labels,
-            y=actual_10yr.loc[yr],
-            mode="lines+markers+text" if is_target else "lines+markers",
-            name=f"{yr}년",
-            line=dict(color=color, width=4 if is_target else 1.5),
-            marker=dict(size=9 if is_target else 5),
-            opacity=1.0 if is_target else 0.7,
-            text=[f"{v:.1f}" if pd.notna(v) else "" for v in actual_10yr.loc[yr]] if is_target else None,
-            textposition="top center",
+            y=actual_all.loc[yr],
+            mode="lines",
+            name=f"{yr}년 실적",
+            legendrank=10 + (target_year - yr),
+            line=dict(color=C_PREV if is_prev else pastel[(target_year - 2 - yr) % len(pastel)],
+                      width=2.4 if is_prev else 1.7, shape="spline", smoothing=0.6),
             hovertemplate="%{y:.1f}℃"
         ))
 
-    # 예측 시나리오 (점선, 처음에는 ③만 표시)
-    dash_styles = ['dash', 'dot', 'dashdot', 'longdash']
-    pred_colors = ['#0000CD', '#008080', '#000000', '#8B0000']
+    # 예측 시나리오 (처음에는 ③만 표시)
     for i, name in enumerate(pred_df.index):
+        mark = next(k for k in pred_style if k in name)
+        color, dash = pred_style[mark]
         fig_month.add_trace(go.Scatter(
             x=month_labels,
             y=pd.to_numeric(pred_df.loc[name], errors='coerce'),
             mode="lines",
             name=name,
-            line=dict(color=pred_colors[i], width=2.5, dash=dash_styles[i]),
-            visible=True if '③' in name else 'legendonly',
+            legendrank=2 + i,
+            line=dict(color=color, width=2.6, dash=dash, shape="spline", smoothing=0.6),
+            visible=True if mark == '③' else 'legendonly',
+            hovertemplate="%{y:.1f}℃"
+        ))
+
+    # 기준연도: 굵은 파란 선 + 옅은 면 채움
+    if target_year in graph_years:
+        current = actual_all.loc[target_year]
+        shown = actual_all.loc[graph_years].stack()
+        floor = (shown.min() if len(shown) else 0) - 2
+        fig_month.add_trace(go.Scatter(
+            x=month_labels, y=[floor if pd.notna(v) else None for v in current],
+            mode="lines", line=dict(width=0), legendgroup="target",
+            showlegend=False, hoverinfo="skip"
+        ))
+        fig_month.add_trace(go.Scatter(
+            x=month_labels,
+            y=current,
+            mode="lines+markers+text",
+            name=f"{target_year}년 실적",
+            legendgroup="target",
+            legendrank=1,
+            line=dict(color=C_MAIN, width=3.6, shape="spline", smoothing=0.6),
+            marker=dict(size=9, color=C_MAIN, line=dict(color="white", width=1.5)),
+            fill="tonexty", fillcolor="rgba(26,115,232,0.08)",
+            text=[f"<b>{v:.1f}</b>" if pd.notna(v) else "" for v in current],
+            textposition="top center",
+            textfont=dict(size=12, color=C_MAIN),
             hovertemplate="%{y:.1f}℃"
         ))
 
     fig_month.update_layout(
         height=600,
         hovermode="x unified",
-        xaxis=dict(title="월", type="category"),
-        yaxis=dict(title="평균기온(℃)", gridcolor="#f0f0f0"),
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5),
-        margin=dict(l=40, r=40, t=20, b=40),
+        xaxis=dict(type="category", categoryorder="array", categoryarray=month_labels,
+                   showgrid=False, zeroline=False, range=[-0.3, 11.3], automargin=True,
+                   tickfont=dict(color=C_AXIS)),
+        yaxis=dict(title=dict(text="평균기온 (℃)", font=dict(color=C_AXIS)), gridcolor=C_GRID,
+                   zeroline=False, automargin=True, tickfont=dict(color=C_AXIS)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+        margin=dict(l=10, r=10, t=60, b=30),
         plot_bgcolor="white"
     )
     st.plotly_chart(fig_month, use_container_width=True)
